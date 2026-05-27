@@ -1,0 +1,26 @@
+# Runtime / install state
+.install/
+**/venv/
+**/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# IDE / tooling
+.cursor/
+.idea/
+.vscode/
+
+# Distribution artifacts
+*.zip
+Hermes-client-*.zip
+
+# Nested repos (track separately in hermes-agent/ and hermes-webui/)
+hermes-agent/
+hermes-webui/
+
+# Local env
+.env
+.env.*

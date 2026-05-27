@@ -1,0 +1,6 @@
+# Shell scripts must use LF for WSL/bash
+*.sh text eol=lf
+scripts/wsl/* text eol=lf
+
+# PowerShell with Chinese text needs UTF-8 BOM on Windows 5.1
+*.ps1 text working-tree-encoding=UTF-8
