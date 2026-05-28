@@ -21,6 +21,8 @@ function Write-HermesLaunchStep {
 }
 
 try {
+    Initialize-HermesBundledRuntime | Out-Null
+
     if ($FromShortcut) {
         Write-Host ''
         Write-Host '========================================' -ForegroundColor Green

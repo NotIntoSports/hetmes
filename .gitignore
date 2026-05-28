@@ -17,9 +17,10 @@ __pycache__/
 *.zip
 Hermes-client-*.zip
 
-# Nested repos (track separately in hermes-agent/ and hermes-webui/)
-hermes-agent/
-hermes-webui/
+# Nested repo metadata (sources are vendored in this repo)
+hermes-agent/.git/
+hermes-webui/.git/
+**/.git-*-backup/
 
 # Local env
 .env

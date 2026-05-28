@@ -238,6 +238,90 @@ function Test-HermesOfflineBundleReady {
     return (Test-Path $ready) -and (Test-Path $wheels) -and ((Get-ChildItem $wheels -Filter '*.whl' -ErrorAction SilentlyContinue).Count -gt 0)
 }
 
+function Get-HermesBundledRuntimeDir {
+    return Join-Path $script:HermesRepoRoot 'bundle\runtime'
+}
+
+function Get-HermesBundledRuntimeManifest {
+    $path = Join-Path (Get-HermesBundledRuntimeDir) 'manifest.json'
+    if (-not (Test-Path $path)) { return $null }
+    try {
+        return Get-Content $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        return $null
+    }
+}
+
+function Get-HermesBundledPythonHome {
+    $manifest = Get-HermesBundledRuntimeManifest
+    if ($manifest -and $manifest.python_dir) {
+        $candidate = Join-Path (Get-HermesBundledRuntimeDir) ($manifest.python_dir -replace '/', '\')
+        if (Test-Path (Join-Path $candidate 'python.exe')) { return $candidate }
+    }
+    $pythonRoot = Join-Path (Get-HermesBundledRuntimeDir) 'python'
+    if (-not (Test-Path $pythonRoot)) { return $null }
+    $dir = Get-ChildItem -LiteralPath $pythonRoot -Directory -ErrorAction SilentlyContinue |
+        Where-Object { Test-Path (Join-Path $_.FullName 'python.exe') } |
+        Select-Object -First 1
+    if ($dir) { return $dir.FullName }
+    return $null
+}
+
+function Get-HermesBundledUv {
+    $uv = Join-Path (Get-HermesBundledRuntimeDir) 'uv.exe'
+    if (Test-Path $uv) { return $uv }
+    return $null
+}
+
+function Test-HermesBundledRuntimeReady {
+    $pythonHome = Get-HermesBundledPythonHome
+    return ($null -ne $pythonHome) -and (Test-Path (Join-Path $pythonHome 'python.exe'))
+}
+
+function Set-HermesBundledRuntimeEnv {
+    if (-not (Test-HermesBundledRuntimeReady)) { return $false }
+    $pythonRoot = Join-Path (Get-HermesBundledRuntimeDir) 'python'
+    $env:UV_PYTHON_INSTALL_DIR = $pythonRoot
+    $env:UV_PYTHON_DOWNLOADS = 'never'
+    $bundledUv = Get-HermesBundledUv
+    if ($bundledUv) {
+        $uvDir = Split-Path $bundledUv -Parent
+        if ($env:PATH -notlike "*$uvDir*") {
+            $env:PATH = "$uvDir;$env:PATH"
+        }
+    }
+    return $true
+}
+
+function Repair-HermesBundledVenvPaths {
+    if (-not (Test-HermesBundledRuntimeReady)) { return }
+    $pythonHome = Get-HermesBundledPythonHome
+    $agentPy = Join-Path (Get-HermesAgentDir) 'venv\Scripts\python.exe'
+    $webuiVenv = Join-Path (Get-HermesWebUiDir) '.venv'
+    $targets = @(
+        @{ Path = Join-Path (Get-HermesAgentDir) 'venv\pyvenv.cfg'; IsWebUi = $false },
+        @{ Path = Join-Path (Get-HermesWebUiDir) '.venv\pyvenv.cfg'; IsWebUi = $true }
+    )
+    foreach ($target in $targets) {
+        if (-not (Test-Path $target.Path)) { continue }
+        $lines = Get-Content -LiteralPath $target.Path -Encoding UTF8
+        $out = foreach ($line in $lines) {
+            if ($line -match '^home = ') { "home = $pythonHome" }
+            elseif ($target.IsWebUi -and $line -match '^executable = ') { "executable = $agentPy" }
+            elseif ($target.IsWebUi -and $line -match '^command = ') { "command = $agentPy -m venv $webuiVenv" }
+            else { $line }
+        }
+        Set-Content -LiteralPath $target.Path -Value $out -Encoding UTF8
+    }
+}
+
+function Initialize-HermesBundledRuntime {
+    if (-not (Test-HermesBundledRuntimeReady)) { return $false }
+    Set-HermesBundledRuntimeEnv | Out-Null
+    Repair-HermesBundledVenvPaths
+    return $true
+}
+
 function Test-HermesLayout {
     return (Test-Path (Join-Path $script:HermesRepoRoot 'hermes-webui\server.py')) -and
         (Test-Path (Join-Path $script:HermesRepoRoot 'hermes-agent\run_agent.py'))
@@ -323,6 +407,7 @@ function Invoke-HermesAgentInstallStage {
 }
 
 function Install-HermesAgentNative {
+    Initialize-HermesBundledRuntime | Out-Null
     if (Test-HermesAgentRuntimeReady) {
         Write-HermesStep 'Hermes Agent 环境已就绪'
         return
@@ -334,6 +419,14 @@ function Install-HermesAgentNative {
         @{ Percent = 36; Status = '创建虚拟环境'; Detail = 'hermes-agent\venv'; Stage = 'venv' },
         @{ Percent = 45; Status = '配置 Agent 依赖'; Detail = '首次约 5-15 分钟'; Stage = 'dependencies' }
     )
+    if (Test-HermesBundledRuntimeReady) {
+        $stages = @($stages | Where-Object { $_.Stage -notin @('uv', 'python') })
+        if ($script:HermesInstallProgressEnabled) {
+            Update-HermesInstallProgress -Percent 18 -Status '使用内置 Python' -Detail 'CPython 3.11.15（免下载）'
+        } else {
+            Write-HermesStep '使用内置 Python 3.11.15（免下载）'
+        }
+    }
     foreach ($item in $stages) {
         if ($script:HermesInstallProgressEnabled) {
             Update-HermesInstallProgress -Percent $item.Percent -Status $item.Status -Detail $item.Detail
